@@ -12,7 +12,10 @@ async function login(req, res) {
     const result = await authService.login(req.body);
     await auditService.recordSafe({
       actor: { ...auditService.anonimoFrom(req), actorId: result.user?.id ?? null, actorName: result.user?.name ?? null, actorRole: result.user?.role ?? null, companyId: result.user?.companyId ?? null },
-      action: result.mfaRequired ? 'LOGIN_2FA_PEDIDO' : 'LOGIN_SUCESSO',
+      // `requires2fa` é o campo que o serviço devolve. Estava aqui `mfaRequired`, que não
+      // existe: todo o login com 2FA ficava registado como SUCESSO, sem utilizador, antes
+      // de a pessoa ter provado o segundo fator.
+      action: result.requires2fa ? 'LOGIN_2FA_PEDIDO' : 'LOGIN_SUCESSO',
       entityType: 'User',
       entityId: result.user?.id ?? null,
       entityRef: email,
@@ -166,7 +169,27 @@ async function totpDisable(req, res) {
 
 // 2º passo do login (público): desafio + código TOTP → sessão completa.
 async function totpVerify(req, res) {
-  const resultado = await authService.verify2fa(req.body.challenge, req.body.code);
+  let resultado;
+  try {
+    resultado = await authService.verify2fa(req.body.challenge, req.body.code);
+  } catch (err) {
+    await auditService.recordSafe({
+      actor: auditService.anonimoFrom(req),
+      action: 'LOGIN_FALHADO',
+      entityType: 'User',
+      detail: { ...auditService.contextoFrom(req), motivo: '2FA_CODIGO' },
+    });
+    throw err;
+  }
+  // Só aqui a sessão está de facto aberta para quem usa 2FA.
+  await auditService.recordSafe({
+    actor: { ...auditService.anonimoFrom(req), actorId: resultado.user.id, actorName: resultado.user.name, actorRole: resultado.user.role, companyId: resultado.user.companyId ?? null },
+    action: 'LOGIN_SUCESSO',
+    entityType: 'User',
+    entityId: resultado.user.id,
+    entityRef: resultado.user.email,
+    detail: { ...auditService.contextoFrom(req), segundoFator: true },
+  });
   sessionCookie.definir(res, resultado.token);
   res.json(resultado);
 }

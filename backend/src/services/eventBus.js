@@ -21,9 +21,15 @@ const URL = process.env.RABBITMQ_URL || '';
 const EXCHANGE = process.env.RABBITMQ_EXCHANGE || 'kixima.events';
 
 let channelPromise = null;
+// Depois de uma falha de ligação (ex.: ACCESS_REFUSED por credenciais erradas) não se
+// volta a tentar a cada evento: cada tentativa gastava uma ligação TCP+TLS e um aviso
+// no registo, por ordem de compra aprovada, para um resultado já conhecido.
+const ESPERA_APOS_FALHA_MS = 60 * 1000;
+let proximaTentativaEm = 0;
 
 async function getChannel() {
   if (!amqp || !URL) return null;
+  if (!channelPromise && Date.now() < proximaTentativaEm) return null;
   if (!channelPromise) {
     channelPromise = (async () => {
       const conn = await amqp.connect(URL);
@@ -35,6 +41,7 @@ async function getChannel() {
       return ch;
     })().catch((err) => {
       logger.warn('eventBus: falha a ligar ao RabbitMQ — publicação desativada', { error: err.message });
+      proximaTentativaEm = Date.now() + ESPERA_APOS_FALHA_MS;
       channelPromise = null;
       return null;
     });

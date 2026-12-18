@@ -41,7 +41,8 @@ export default function LoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      const result = await login(email, password);
+      // Sem espaços nas pontas: o autopreenchimento deixa-os e o servidor recusava o email.
+      const result = await login(email.trim(), password);
       if (result?.requires2fa) {
         setChallenge(result.challenge);
         setMetodo(result.metodo || 'TOTP');
@@ -113,6 +114,7 @@ export default function LoginPage() {
                   <input
                     id="totp"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={6}
                     required
                     autoFocus
@@ -145,11 +147,11 @@ export default function LoginPage() {
           <form onSubmit={handleSubmit}>
             <div className="field">
               <label htmlFor="email">{t('Email')}</label>
-              <input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('voce@empresa.co.ao')} />
+              <input id="email" type="email" required autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('voce@empresa.co.ao')} />
             </div>
             <div className="field">
               <label htmlFor="password">{t('Palavra-passe')}</label>
-              <input id="password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+              <input id="password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
             </div>
             {error ? <p className="error-text" style={{ marginBottom: 12 }}>{error}</p> : null}
             <button className="btn btn-accent btn-lg" type="submit" disabled={submitting} style={{ width: '100%' }}>

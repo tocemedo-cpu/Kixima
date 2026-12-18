@@ -5,6 +5,7 @@
 const { PrismaClient } = require('@prisma/client');
 const config = require('./env');
 const logger = require('./logger');
+const { urlDaBaseDeDados } = require('./databaseUrl');
 
 // --- Tecto por omissão nas leituras em lista --------------------------------
 //
@@ -32,8 +33,20 @@ const TETO_POR_OMISSAO = Number(process.env.DB_MAX_ROWS) || 1000;
 // em contas que têm de estar certas. Ficam aqui, à vista, e não espalhadas.
 const SEM_TECTO = new Set(['referenceCounter']);
 
+// No pooler de transação do Supabase o `?pgbouncer=true` é obrigatório — ver
+// databaseUrl.js. Se faltar, acrescenta-se aqui e diz-se no registo (sem o endereço,
+// que leva a senha).
+const { url: urlDaBd, corrigido: urlCorrigida } = urlDaBaseDeDados();
+if (urlCorrigida) {
+  logger.warn(
+    'DATABASE_URL aponta ao pooler de transação (porta 6543) sem `?pgbouncer=true` limpo — '
+    + 'foi corrigido em memória. Corrija a variável no painel para o aviso desaparecer.',
+  );
+}
+
 const base = new PrismaClient({
   log: config.isDevelopment ? ['warn', 'error'] : ['error'],
+  ...(urlDaBd ? { datasourceUrl: urlDaBd } : {}),
 });
 
 const prisma = base.$extends({

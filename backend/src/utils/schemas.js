@@ -15,8 +15,12 @@ function senha(role) {
   });
 }
 
+// O email é normalizado AQUI (sem espaços nas pontas, em minúsculas): o teclado do
+// telemóvel capitaliza a primeira letra e o autopreenchimento deixa espaços.
+const emailNormalizado = (msg) => z.string().trim().toLowerCase().email(msg);
+
 const loginSchema = z.object({
-  email: z.string().email(),
+  email: emailNormalizado(),
   password: z.string().min(1),
 });
 
@@ -59,7 +63,7 @@ const changePasswordSchema = z.object({
 
 // Recuperação de senha ("Esqueci a senha").
 const forgotPasswordSchema = z.object({
-  email: z.string().email('Indique um email válido.'),
+  email: emailNormalizado('Indique um email válido.'),
 });
 const resetPasswordSchema = z.object({
   token: z.string().min(10),

@@ -4,7 +4,7 @@
 //                         nunca revela se a conta existe).
 //   /recuperar/:token   — o link do email abre aqui; o utilizador define a nova
 //                         senha (token de uso único, válido 1 hora).
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import AuthHero from '../../components/AuthHero';
@@ -37,7 +37,7 @@ function RequestForm() {
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/api/auth/forgot-password', { email });
+      await api.post('/api/auth/forgot-password', { email: email.trim() });
       setSent(true);
     } catch (err) {
       setError(err.message || t('Não foi possível enviar o pedido.'));
@@ -70,7 +70,7 @@ function RequestForm() {
       <form onSubmit={handleSubmit}>
         <div className="field">
           <label htmlFor="email">{t('Email')}</label>
-          <input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('voce@empresa.co.ao')} />
+          <input id="email" type="email" required autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('voce@empresa.co.ao')} />
         </div>
         {error ? <p className="error-text" style={{ marginBottom: 12 }}>{error}</p> : null}
         <button className="btn btn-accent" type="submit" disabled={submitting} style={{ width: '100%' }}>
@@ -93,6 +93,9 @@ function NewPasswordForm({ token }) {
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // O redirecionamento automático não pode disparar depois de a pessoa sair da página.
+  const temporizador = useRef(null);
+  useEffect(() => () => clearTimeout(temporizador.current), []);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -102,7 +105,7 @@ function NewPasswordForm({ token }) {
     try {
       await api.post('/api/auth/reset-password', { token, password });
       setDone(true);
-      setTimeout(() => navigate('/login', { replace: true }), 2500);
+      temporizador.current = setTimeout(() => navigate('/login', { replace: true }), 2500);
     } catch (err) {
       setError(err.message || t('Não foi possível redefinir a senha.'));
     } finally {
@@ -129,11 +132,11 @@ function NewPasswordForm({ token }) {
       <form onSubmit={handleSubmit}>
         <div className="field">
           <label htmlFor="password">{t('Nova senha')}</label>
-          <input id="password" type="password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+          <input id="password" type="password" required minLength={10} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
         </div>
         <div className="field">
           <label htmlFor="confirm">{t('Confirmar nova senha')}</label>
-          <input id="confirm" type="password" required minLength={10} value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="••••••••" />
+          <input id="confirm" type="password" required minLength={10} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="••••••••" />
         </div>
         {error ? (
           <p className="error-text" style={{ marginBottom: 12 }}>

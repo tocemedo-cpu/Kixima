@@ -7,7 +7,43 @@ const loginAttempts = require('./loginAttemptService');
 const config = require('../config/env');
 const mfaPolicy = require('./mfaPolicy');
 const passwordPolicy = require('../utils/passwordPolicy');
+const logger = require('../config/logger');
 const { UnauthorizedError, ForbiddenError, ConflictError, ValidationError } = require('../utils/errors');
+
+// O email é a chave do login e da recuperação, e vem de um campo escrito à mão: o
+// teclado do telemóvel põe a primeira letra em maiúscula, o autopreenchimento deixa
+// um espaço no fim. Comparar tal e qual dava "Credenciais inválidas" a quem tinha a
+// senha certa — e a recuperação ("Esqueci a senha") não encontrava a conta, sem
+// avisar ninguém (devolve sempre 200). Normaliza-se aqui, num só sítio.
+function normalizarEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+// Procura a conta pelo email normalizado; se não houver, tenta ignorando maiúsculas
+// (contas antigas criadas com o email tal como foi escrito no cadastro).
+async function acharPorEmail(email, extra = {}) {
+  const norm = normalizarEmail(email);
+  if (!norm) return null;
+  const exato = await prisma.user.findUnique({ where: { email: norm }, ...extra });
+  if (exato) return exato;
+  return prisma.user.findFirst({ where: { email: { equals: norm, mode: 'insensitive' } }, ...extra });
+}
+
+// Hash de uma senha que ninguém tem. Serve para gastar o mesmo tempo de bcrypt quando
+// o email não existe: sem isto, "email inexistente" responde em milissegundos e
+// "senha errada" em ~250 ms, e a diferença de tempo diz a quem ataca que contas existem.
+let hashFalso = null;
+async function gastarTempoDeSenha(password) {
+  if (!hashFalso) hashFalso = await bcrypt.hash('kixima-sem-conta', SALT_ROUNDS);
+  await bcrypt.compare(String(password || ''), hashFalso);
+}
+
+// Texto que entra num email em HTML: o nome é escrito pelo próprio utilizador.
+function escaparHtml(texto) {
+  return String(texto ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
 
 // Custo do bcrypt. 12 é o mínimo recomendado atualmente (mais lento = mais
 // resistente a força bruta). Hashes antigos (custo 10) continuam válidos.
@@ -59,8 +95,9 @@ function verifyInvite(token) {
 }
 
 async function login({ email, password }) {
-  const user = await prisma.user.findUnique({ where: { email }, include: { company: true } });
+  const user = await acharPorEmail(email, { include: { company: true } });
   if (!user) {
+    await gastarTempoDeSenha(password);
     throw new UnauthorizedError('Credenciais inválidas.');
   }
 
@@ -69,6 +106,15 @@ async function login({ email, password }) {
   // processador do contentor a validar senhas que já se sabia que iam ser
   // recusadas. E um bloqueio aplicado depois de acertar na senha não bloqueia.
   loginAttempts.assertNaoBloqueado(user);
+
+  // A senha é verificada ANTES de dizer em que estado está a conta. Estas duas
+  // mensagens ("aguarda aprovação", "empresa não aprovada") confirmam que o email
+  // existe; dadas antes da senha, qualquer pessoa descobria contas só com o email.
+  const valid = await bcrypt.compare(password, user.passwordHash);
+  if (!valid) {
+    await loginAttempts.registarFalha(user);
+    throw new UnauthorizedError('Credenciais inválidas.');
+  }
 
   // Conta criada por convite fica inativa até o Company Admin aceitar o cadastro.
   if (!user.active) {
@@ -79,12 +125,6 @@ async function login({ email, password }) {
   // se a empresa já foi aprovada na due diligence do Admin do Sistema.
   if (user.company && user.company.status !== 'APROVADA') {
     throw new ForbiddenError('A empresa ainda não foi aprovada no cadastro (due diligence).');
-  }
-
-  const valid = await bcrypt.compare(password, user.passwordHash);
-  if (!valid) {
-    await loginAttempts.registarFalha(user);
-    throw new UnauthorizedError('Credenciais inválidas.');
   }
   // Senha certa: apaga o rasto das falhas anteriores. Antes da 2FA de propósito
   // — quem sabe a senha já provou não ser quem andava a adivinhar, e deixar o
@@ -288,8 +328,17 @@ async function verify2fa(challenge, code) {
   if (!user.totpEnabledAt) {
     throw new UnauthorizedError('Esta conta não tem verificação em dois passos. Volte a iniciar sessão.');
   }
+  // O código tem 6 dígitos: sem um travão POR CONTA, o único limite era o do endereço
+  // (60 em 15 min), que quem roda endereços contorna — um milhão de combinações,
+  // dentro dos 15 minutos de validade do desafio. Usa o mesmo bloqueio progressivo
+  // da senha.
+  loginAttempts.assertNaoBloqueado(user);
   const problema = await confirmarSegundoFator(user, code);
-  if (problema) throw new UnauthorizedError(problema);
+  if (problema) {
+    await loginAttempts.registarFalha(user);
+    throw new UnauthorizedError(problema);
+  }
+  await loginAttempts.limpar(user);
   return buildSession(user);
 }
 
@@ -361,6 +410,9 @@ async function verifyPasswordReset(token) {
     throw new UnauthorizedError('Link de recuperação inválido.');
   }
   const user = await prisma.user.findUnique({ where: { id: payload.sub } });
+  if (user && !user.active) {
+    throw new UnauthorizedError('Link de recuperação inválido.');
+  }
   if (!user || (user.tokenVersion ?? 0) !== (payload.tv ?? 0)) {
     // tokenVersion mudou = o link já foi usado (ou a senha trocou entretanto).
     throw new UnauthorizedError('Este link de recuperação já foi utilizado ou expirou. Peça um novo.');
@@ -379,10 +431,10 @@ function buildResetEmail({ name, link }) {
   ].join('\n');
   const html = `
     <div style="font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;line-height:1.5">
-      <p>Olá <strong>${name}</strong>,</p>
+      <p>Olá <strong>${escaparHtml(name)}</strong>,</p>
       <p>Recebemos um pedido para redefinir a senha da sua conta KIXIMA.</p>
       <p style="margin:22px 0">
-        <a href="${link}" style="background:#c1121f;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600;display:inline-block">Redefinir senha</a>
+        <a href="${escaparHtml(link)}" style="background:#c1121f;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600;display:inline-block">Redefinir senha</a>
       </p>
       <p style="font-size:13px;color:#666">O link é válido por 1 hora e só pode ser usado uma vez.</p>
       <p style="font-size:13px;color:#666">Se não fez este pedido, ignore este email — a sua senha mantém-se.</p>
@@ -394,16 +446,37 @@ function buildResetEmail({ name, link }) {
 // Pedido de recuperação. NUNCA revela se o email existe (anti-enumeração): o
 // controller devolve sempre a mesma resposta; aqui apenas não enviamos nada
 // quando a conta não existe/está inativa.
+//
+// O envio NÃO é esperado: com a conta existente, esperar pela API de email (centenas
+// de ms) e com a inexistente responder logo deixava medir o tempo e descobrir que
+// contas existem. dispatchEmail já regista (e não propaga) as falhas de envio.
 async function requestPasswordReset(email, baseUrl = null) {
   const notificationService = require('./notificationService'); // require tardio (evita ciclos)
-  const normEmail = String(email || '').trim().toLowerCase();
-  const user = await prisma.user.findUnique({ where: { email: normEmail } });
+  const user = await acharPorEmail(email);
   if (!user || !user.active) return { sent: false };
+
+  // Em produção sem email configurado nada sai — e o provider "console" escreveria o
+  // link (com o token) no registo. Não se gera o token; diz-se no registo o que falta.
+  if (config.isProduction && (config.email.apenasLog || config.email.missing.length)) {
+    logger.error(
+      'Recuperação de senha pedida mas o email NÃO está configurado — ninguém recebe o link. '
+      + 'Defina EMAIL_PROVIDER=brevo e BREVO_API_KEY (ou SMTP_*) e EMAIL_FROM no serviço.',
+      { motivo: config.email.apenasLog ? 'EMAIL_PROVIDER=console' : `faltam: ${config.email.missing.join(', ')}` },
+    );
+    return { sent: false, motivo: 'EMAIL_NAO_CONFIGURADO' };
+  }
+
   const token = signPasswordReset(user);
-  const base = String(process.env.APP_URL || baseUrl || config.appUrl || '').replace(/\/$/, '');
+  // O endereço do link vem da configuração (APP_URL). O cabeçalho Host do pedido só
+  // serve em desenvolvimento: em produção, quem o forjasse mandava à vítima um link
+  // para um sítio seu, com o token de recuperação lá dentro.
+  const base = String(config.isProduction ? config.appUrl : (process.env.APP_URL || baseUrl || config.appUrl) || '')
+    .replace(/\/$/, '');
   const link = `${base}/recuperar/${token}`;
   const { subject, text, html } = buildResetEmail({ name: user.name, link });
-  await notificationService.sendEmail(user.email, subject, text, { html });
+  Promise.resolve(notificationService.sendEmail(user.email, subject, text, { html })).catch((err) => {
+    logger.error('Falha a enviar o email de recuperação de senha', { error: err.message });
+  });
   return { sent: true };
 }
 
@@ -416,10 +489,21 @@ async function resetPassword(token, newPassword) {
   const erroSenha = passwordPolicy.validar(newPassword, { role: user.role, email: user.email });
   if (erroSenha) throw new ValidationError(erroSenha);
   const passwordHash = await hashPassword(newPassword);
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { passwordHash, tokenVersion: { increment: 1 } },
+  // Uso único À PROVA DE CORRIDA: dois pedidos simultâneos com o mesmo link passavam
+  // ambos pela verificação acima. O `updateMany` só grava se a tokenVersion ainda for
+  // a do link — o segundo encontra-a já incrementada e é recusado.
+  const gravado = await prisma.user.updateMany({
+    where: { id: user.id, tokenVersion: user.tokenVersion ?? 0 },
+    data: {
+      passwordHash,
+      tokenVersion: { increment: 1 },
+      // Quem recupera a senha porque ficou bloqueado tem de poder entrar com a nova.
+      falhasSeguidas: 0, bloqueadoAte: null, ultimaFalhaEm: null,
+    },
   });
+  if (gravado.count !== 1) {
+    throw new UnauthorizedError('Este link de recuperação já foi utilizado ou expirou. Peça um novo.');
+  }
   // userId/email devolvidos para o trilho de auditoria poder identificar a conta:
   // quem repõe a senha não está autenticado, logo não há req.user.
   return { ok: true, userId: user.id, email: user.email };
