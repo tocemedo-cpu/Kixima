@@ -16,6 +16,7 @@ vi.mock('./auth/AuthContext', () => ({ useAuth: () => sessao }));
 vi.mock('./pages/corporate/CorporateHome', () => ({ default: () => <div>HOME-CORPORATIVA</div> }));
 vi.mock('./pages/shared/LoginPage', () => ({ default: () => <div>LOGIN</div> }));
 vi.mock('./pages/shared/Register', () => ({ default: () => <div>CADASTRO</div> }));
+vi.mock('./pages/shared/PasswordReset', () => ({ default: () => <div>RECUPERAR-SENHA</div> }));
 vi.mock('./components/AppLayout', () => ({ default: () => <div>SHELL-DA-APP</div> }));
 vi.mock('./realtime/RealtimeContext', () => ({ RealtimeProvider: ({ children }) => children }));
 
@@ -34,7 +35,7 @@ beforeEach(() => { sessao = { user: null, loading: false }; });
 afterEach(() => { vi.restoreAllMocks(); delete global.fetch; });
 
 const TODOS_OS_ENDERECOS = [
-  '/', '/login', '/cadastro', '/register', '/recuperar', '/recuperar/abc', '/convite/xyz', '/planos', '/termos', '/noticias', '/faq',
+  '/', '/login', '/cadastro', '/register', '/convite/xyz', '/planos', '/termos', '/noticias', '/faq',
   '/comprador', '/comprador/catalogo', '/comprador/checkout', '/empresa', '/empresa/aprovacoes', '/fornecedor', '/fornecedor/faturas',
   '/financeiro', '/financeiro/historico', '/sistema', '/sistema/auditoria', '/sistema/administradores', '/seguranca',
   '/em-breve', '/institucional', '/nao-existe', '/a/b/c',
@@ -54,6 +55,30 @@ describe('modo de lançamento LIGADO', () => {
     abrir('/');
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Estamos a chegar');
     expect(screen.queryByText('SHELL-DA-APP')).not.toBeInTheDocument();
+  });
+
+  // A recuperação da senha é a única página aberta: quem esqueceu a senha tem de a poder redefinir.
+  test.each(['/recuperar', '/recuperar/', '/RECUPERAR', '/recuperar/abc', '/recuperar/eyJhbGciOiJIUzI1NiJ9.eyJ0IjoicHdyZXNldCJ9.assinatura-AbC_123'])(
+    '%s abre a recuperação da senha, não a página de lançamento', async (caminho) => {
+      lancamento({ enabled: true });
+      abrir(caminho);
+      expect(await screen.findByText('RECUPERAR-SENHA')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    });
+
+  test.each(['/recuperar/a/b', '/recuperar-x', '/x/recuperar', '/login'])('%s continua a ser a página de lançamento', async (caminho) => {
+    lancamento({ enabled: true });
+    abrir(caminho);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Estamos a chegar');
+    expect(screen.queryByText('RECUPERAR-SENHA')).not.toBeInTheDocument();
+  });
+
+  test('a recuperação não monta mais nenhuma rota da app e só pede o launch.json', async () => {
+    lancamento({ enabled: true });
+    abrir('/recuperar/abc');
+    await screen.findByText('RECUPERAR-SENHA');
+    for (const t of ['HOME-CORPORATIVA', 'LOGIN', 'CADASTRO', 'SHELL-DA-APP']) expect(screen.queryByText(t)).not.toBeInTheDocument();
+    expect(global.fetch.mock.calls.every((c) => String(c[0]).includes('launch.json'))).toBe(true);
   });
 
   test('só pede o launch.json (nenhuma chamada à API)', async () => {

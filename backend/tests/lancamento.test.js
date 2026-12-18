@@ -6,6 +6,8 @@
 //   - LIGADO: qualquer pedido de página devolve launch.html — "/", "/index.html", /login,
 //     /cadastro, dashboards, páginas administrativas, rotas desconhecidas, URLs com
 //     maiúsculas, barras duplas ou codificação percentual — e nada do index.html da app;
+//   - a recuperação da senha (/recuperar e /recuperar/<token>) é a ÚNICA página aberta: mostra sempre a
+//     app, e só ela (lista fechada; variantes continuam a ser a página de lançamento);
 //   - NÃO se toca na API (200/401/404 JSON), nas sondas, nem nos ficheiros (assets,
 //     imagens, launch.json), e só GET/HEAD são afectados;
 //   - DESLIGADO (ou sem ficheiro, ou valor inválido): exactamente o comportamento de antes;
@@ -57,7 +59,7 @@ afterAll(() => fs.rmSync(dist, { recursive: true, force: true }));
 beforeEach(() => escreverLancamento({ enabled: true }));
 
 const PAGINAS = [
-  '/', '/index.html', '/login', '/cadastro', '/register', '/recuperar', '/recuperar/abc',
+  '/', '/index.html', '/login', '/cadastro', '/register',
   '/comprador', '/comprador/catalogo', '/empresa/aprovacoes', '/fornecedor/faturas',
   '/financeiro/historico', '/sistema', '/sistema/auditoria', '/sistema/administradores', '/seguranca',
   '/planos', '/termos', '/noticias', '/em-breve', '/institucional', '/launch.html', '/nao-existe', '/a/b/c/d',
@@ -281,6 +283,56 @@ describe('acesso da equipa', () => {
   test('desligado o modo, o parâmetro é inofensivo e a app serve-se normalmente', async () => {
     escreverLancamento({ enabled: false });
     const r = await request(montar({ chaveEquipa: CHAVE })).get('/login');
+    expect(r.text).toContain('KIXIMA APP');
+  });
+});
+
+// A recuperação da senha fica aberta: quem esqueceu a senha tem de a poder redefinir com o site "em breve".
+// O token do email é um JWT (letras, dígitos, "-", "_" e "."), por isso o ponto tem de passar.
+const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJ0IjoicHdyZXNldCIsInN1YiI6InUxIn0.Zm9v-YmFy_0123456789abcdefghijklmnopqrstuvwxyz';
+
+describe('recuperação da senha: a única página aberta no modo de lançamento', () => {
+  test.each([
+    '/recuperar', '/recuperar/', '/RECUPERAR', '/Recuperar/' + JWT, '/recuperar/' + JWT, '/recuperar/abc',
+    '/recuperar?origem=email', '/recuperar/' + JWT + '?x=1',
+  ])('GET %s devolve a aplicação, não a página de lançamento', async (p) => {
+    const r = await request(montar()).get(p);
+    expect(r.status).toBe(200);
+    expect(r.text).toContain('KIXIMA APP');
+    expect(r.text).not.toContain('ESTAMOS A CHEGAR');
+  });
+
+  test('HEAD: comporta-se como com o modo desligado (nunca a página de lançamento)', async () => {
+    // O fallback da app só responde a GET (já era assim); o que importa é que o modo de lançamento
+    // não interfira: o HEAD tem de dar o mesmo resultado ligado e desligado.
+    const ligado = await request(montar()).head('/recuperar/' + JWT);
+    escreverLancamento({ enabled: false });
+    const desligado = await request(montar()).head('/recuperar/' + JWT);
+    escreverLancamento({ enabled: true });
+    expect(ligado.status).toBe(desligado.status);
+    expect(ligado.headers['x-robots-tag']).toBeUndefined();
+  });
+
+  test.each([
+    '/recuperar/a/b', '/recuperar/' + JWT + '/extra', '/recuperar-x', '/recuperarx', '/recuperar.html', '/x/recuperar',
+    '//recuperar', '/%72ecuperar', '/recuperar/..', '/recuperar/.hidden', '/recuperar/../login', '/recuperar;x=1',
+    '/login', '/cadastro', '/',
+  ])('GET %s continua a ser a página de lançamento (só as duas rotas exactas abrem)', async (p) => {
+    const r = await request(montar()).get(p);
+    expect(r.status).toBe(200);
+    expect(r.text).toContain('ESTAMOS A CHEGAR');
+    expect(r.text).not.toContain('KIXIMA APP');
+  });
+
+  test('a API de recuperação não é afectada (nunca esteve bloqueada)', async () => {
+    const app = montar();
+    expect((await request(app).get('/api/ping')).body).toEqual({ pong: true });
+    expect((await request(app).post('/api/auth/login').send({})).status).toBe(401);
+  });
+
+  test('desligado, tudo como sempre: /recuperar é a app', async () => {
+    escreverLancamento({ enabled: false });
+    const r = await request(montar()).get('/recuperar/' + JWT);
     expect(r.text).toContain('KIXIMA APP');
   });
 });

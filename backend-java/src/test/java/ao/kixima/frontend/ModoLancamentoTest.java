@@ -79,7 +79,7 @@ class ModoLancamentoTest {
 
     @Test
     void ligadoQualquerPaginaEALancamento() throws Exception {
-        String[] paginas = {"/", "/index.html", "/login", "/cadastro", "/register", "/recuperar/abc", "/comprador", "/comprador/catalogo",
+        String[] paginas = {"/", "/index.html", "/login", "/cadastro", "/register", "/comprador", "/comprador/catalogo",
                 "/empresa/aprovacoes", "/fornecedor/faturas", "/financeiro/historico", "/sistema", "/sistema/auditoria",
                 "/sistema/administradores", "/seguranca", "/planos", "/em-breve", "/institucional", "/launch.html", "/nao-existe",
                 "/a/b/c/d", "/LOGIN", "/Sistema/Auditoria", "//login", "/login/", "/%6cogin", "/sistema;x=1",
@@ -142,6 +142,43 @@ class ModoLancamentoTest {
             assertThat(pedir("GET", "/login").corpo()).contains("KIXIMA APP");
         } finally {
             Files.move(bak, pagina);
+        }
+    }
+
+    private static final String JWT = "eyJhbGciOiJIUzI1NiJ9.eyJ0IjoicHdyZXNldCIsInN1YiI6InUxIn0.Zm9v-YmFy_0123456789abcdefghijklmnopqrstuvwxyz";
+
+    /** A recuperação da senha é a única página aberta: quem esqueceu a senha tem de a poder redefinir com o site "em breve". */
+    @Test
+    void recuperacaoDaSenhaFicaAberta() throws Exception {
+        for (String p : new String[]{"/recuperar", "/recuperar/", "/RECUPERAR", "/recuperar/abc", "/recuperar/" + JWT,
+                "/Recuperar/" + JWT, "/recuperar;x=1"}) {
+            Resposta r = pedir("GET", p);
+            assertThat(r).as(p).isNotNull();
+            assertThat(r.corpo()).as(p).contains("KIXIMA APP").doesNotContain("ESTAMOS A CHEGAR");
+        }
+        assertThat(pedir("HEAD", "/recuperar/" + JWT)).isNotNull();
+        // Desligado é a app como sempre.
+        estado("{\"enabled\": false}");
+        assertThat(pedir("GET", "/recuperar/" + JWT).corpo()).contains("KIXIMA APP");
+    }
+
+    @Test
+    void soAsDuasRotasDaRecuperacaoAbrem() throws Exception {
+        for (String p : new String[]{"/recuperar/a/b", "/recuperar/" + JWT + "/extra", "/recuperar-x", "/recuperarx", "/recuperar.html",
+                "/x/recuperar", "/recuperar/..", "/recuperar/../login", "/recuperar/.hidden", "/login", "/cadastro", "/"}) {
+            Resposta r = pedir("GET", p);
+            assertThat(r).as(p).isNotNull();
+            assertThat(r.corpo()).as(p).contains("ESTAMOS A CHEGAR").doesNotContain("KIXIMA APP");
+        }
+    }
+
+    @Test
+    void eAbertaEUmaListaFechada() {
+        for (String p : new String[]{"/recuperar", "/recuperar/", "/recuperar/abc", "/recuperar/" + JWT, "/RECUPERAR/x"}) {
+            assertThat(ModoLancamento.eAberta(p)).as(p).isTrue();
+        }
+        for (String p : new String[]{"/", "/login", "/recuperar/a/b", "/recuperar-x", "/recuperar/.", "/recuperar/..", "/recuperar/.x", "/x/recuperar", null}) {
+            assertThat(ModoLancamento.eAberta(p)).as(String.valueOf(p)).isFalse();
         }
     }
 

@@ -3,7 +3,7 @@
 Enquanto [`frontend/public/launch.json`](frontend/public/launch.json) tiver `"enabled": true`,
 **qualquer endereço de kixima.net mostra apenas a página "Estamos a chegar… Brevemente!"**:
 `/`, `/login`, `/cadastro`, dashboards, páginas administrativas, rotas desconhecidas — para toda a
-gente, incluindo quem já tem sessão. Com `"enabled": false` tudo funciona normalmente.
+gente, incluindo quem já tem sessão (a única exceção é a página de recuperar a senha, ver abaixo). Com `"enabled": false` tudo funciona normalmente.
 
 ```json
 { "enabled": true }    // só a página de lançamento
@@ -50,6 +50,21 @@ todos de uma vez. A chave aparece no endereço da primeira visita (e por isso no
 Render): trata-a como uma senha e muda-a se for partilhada fora da equipa. Uma chave errada é ignorada em
 silêncio. A API nunca depende deste acesso. Código: `acessoEquipa` em `backend/src/middleware/frontend.js` e
 `AcessoEquipaFilter.java`; testes em `backend/tests/lancamento.test.js` e `AcessoEquipaFilterTest.java`.
+
+## Única página aberta: recuperar a senha
+
+Mesmo com o modo ligado, **`/recuperar` e `/recuperar/<token>`** mostram sempre a aplicação (a página de
+recuperação da senha), para quem esqueceu a senha poder redefini-la. O link do email é
+`https://kixima.net/recuperar/<token>`; o token é um JWT, por isso o endereço leva letras, dígitos, `-`, `_` e `.`.
+
+- É uma **lista fechada**: só estas duas rotas (com ou sem `/` final, sem distinguir maiúsculas). `/recuperar/a/b`,
+  `/recuperar-x`, `/x/recuperar` e todas as outras páginas continuam a ser a página de lançamento.
+- A API de recuperação (`/api/auth/...`) nunca esteve bloqueada; isto abre só a página que a usa.
+- A partir da página de recuperação, qualquer navegação para outro endereço (por exemplo "voltar ao login")
+  mostra a página de lançamento.
+- Aplicado nos três sítios do modo: `backend/src/middleware/frontend.js` (Node), `ModoLancamento.eAberta` /
+  `SpaHandlerMapping` (Java) e `PaginasDoLancamento` em `frontend/src/App.jsx` (SPA). Testes em
+  `backend/tests/lancamento.test.js`, `ModoLancamentoTest.java` e `frontend/src/App.launch.test.jsx`.
 
 ## O que NÃO é bloqueado
 

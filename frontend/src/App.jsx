@@ -145,15 +145,30 @@ function Shell() {
 // MODO DE LANÇAMENTO (ver src/launch/launch.js e LANCAMENTO.md). Enquanto
 // public/launch.json tiver { "enabled": true}, QUALQUER endereço mostra só a
 // página "Estamos a chegar… Brevemente!": login, cadastro, dashboards, páginas
-// administrativas, rotas desconhecidas, e também quem já tem sessão. A guarda
+// administrativas, rotas desconhecidas, e também quem já tem sessão — exceto a
+// recuperação da senha (/recuperar), que fica aberta. A guarda
 // está acima de TODAS as rotas — nenhuma delas chega a ser montada — e a API
 // não é tocada. Com "enabled": false não faz nada. (Os backends aplicam o mesmo
 // interruptor no servidor; este é o lado do SPA já carregado.)
 export default function App() {
   const lancamento = useLancamento();
   if (lancamento === null) return null; // a ler launch.json
-  if (lancamento) return <Suspense fallback={null}><ComingSoon /></Suspense>;
+  if (lancamento) return <Suspense fallback={null}><PaginasDoLancamento /></Suspense>;
   return <Aplicacao />;
+}
+
+// Com o modo de lançamento ligado, a recuperação da senha é a ÚNICA página real: quem esqueceu a senha tem de a
+// poder redefinir (o link do email é /recuperar/<token>). Qualquer outro endereço, e qualquer navegação a partir
+// da página de recuperação (por exemplo "voltar ao login"), é a página de lançamento. Nenhuma outra rota da app
+// chega a ser montada. Os servidores aplicam a mesma exceção (frontend.js / ModoLancamento.java).
+function PaginasDoLancamento() {
+  return (
+    <Routes>
+      <Route path="/recuperar" element={<PasswordReset />} />
+      <Route path="/recuperar/:token" element={<PasswordReset />} />
+      <Route path="*" element={<ComingSoon />} />
+    </Routes>
+  );
 }
 
 function Aplicacao() {

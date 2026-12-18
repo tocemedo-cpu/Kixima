@@ -11,6 +11,8 @@
 // fallback de SPA. Com "enabled": false (ou sem o ficheiro) nada disto actua e o
 // comportamento é exactamente o de antes.
 //
+// ÚNICA PÁGINA ABERTA: a recuperação da senha (/recuperar e /recuperar/<token>) mostra sempre a aplicação.
+//
 // O QUE NUNCA É TOCADO: a API (/api), as sondas (/health, /ready), o /socket.io e
 // tudo o que o app.js registou ANTES de chamar montarFrontend (webhooks, etc.) — esta
 // função só regista middleware no fim da cadeia. Ficheiros com extensão (assets, imagens,
@@ -36,6 +38,17 @@ const path = require('path');
 
 // Prefixos que nunca são "página" (comparação sem maiúsculas, como o router do Express).
 const RESERVADOS = ['/api', '/socket.io', '/health', '/ready'];
+
+// PÁGINAS ABERTAS no modo de lançamento: só a recuperação da senha. Quem esqueceu a senha tem de a poder
+// redefinir mesmo com o site "em breve": o email envia /recuperar/<token> (um JWT: letras, dígitos, "-", "_" e
+// ".") e a página pede-o em /recuperar. É uma lista FECHADA e exacta sobre o caminho tal como chegou, sem
+// normalizar: variantes com barras extra ou codificação percentual continuam a ser a página de lançamento.
+// A API de recuperação nunca esteve bloqueada; isto abre apenas a página que a usa.
+const PAGINAS_ABERTAS = /^\/recuperar(?:\/[A-Za-z0-9][A-Za-z0-9._~-]{0,2047})?\/?$/i;
+
+function eAberta(caminho) {
+  return PAGINAS_ABERTAS.test(caminho);
+}
 
 function eReservado(caminho) {
   const c = caminho.toLowerCase();
@@ -136,6 +149,7 @@ function criarLancamento(distDir, { aviso = (m) => console.warn(m), acesso = nul
   // que não é reservado é tratado como página.
   function servir(req, res, ignorarExtensao = false) {
     if (!ePaginaDeNavegacao(req, ignorarExtensao) || !ligado()) return false;
+    if (eAberta(req.path || '/')) return false; // recuperação da senha: a aplicação, mesmo no modo de lançamento
     if (acesso && acesso.temAcesso(req)) return false; // equipa com cookie válido: vê a aplicação
     if (!fs.existsSync(pagina)) {
       if (!avisou) { avisou = true; aviso('[kixima] Modo de lançamento LIGADO mas falta launch.html no frontend/dist — a servir a app (a página de lançamento aparece pela guarda do SPA).'); }
@@ -176,4 +190,4 @@ function montarFrontend(app, express, frontendDist, opcoes = {}) {
   return lancamento;
 }
 
-module.exports = { montarFrontend, criarLancamento, criarAcessoEquipa, ePaginaDeNavegacao, RESERVADOS, COOKIE_EQUIPA };
+module.exports = { montarFrontend, criarLancamento, criarAcessoEquipa, ePaginaDeNavegacao, eAberta, RESERVADOS, COOKIE_EQUIPA };

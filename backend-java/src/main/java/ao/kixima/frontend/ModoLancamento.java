@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 /**
  * O MODO DE LANÇAMENTO do lado do servidor (espelha backend/src/middleware/frontend.js).
@@ -29,6 +30,15 @@ public final class ModoLancamento {
 
     public static final String FICHEIRO_ESTADO = "launch.json";
     public static final String PAGINA = "launch.html";
+
+    /**
+     * Páginas ABERTAS no modo de lançamento: só a recuperação da senha. O email envia {@code /recuperar/<token>}
+     * (um JWT: letras, dígitos, "-", "_" e ".") e a página pede-o em {@code /recuperar}. Lista fechada, aplicada
+     * ao caminho já normalizado (sem ";", "//", "." nem ".."): {@code /recuperar/../login} é {@code /login} e
+     * continua a ser a página de lançamento.
+     */
+    private static final Pattern PAGINAS_ABERTAS =
+            Pattern.compile("^/recuperar(?:/[A-Za-z0-9][A-Za-z0-9._~-]{0,2047})?/?$", Pattern.CASE_INSENSITIVE);
 
     private record Leitura(String chave, boolean ligado) { }
 
@@ -76,6 +86,11 @@ public final class ModoLancamento {
             log.warn("[kixima] Modo de lançamento LIGADO mas falta launch.html no frontend/dist — a servir a app (a página de lançamento aparece pela guarda do SPA).");
         }
         return false;
+    }
+
+    /** É uma das páginas que ficam abertas mesmo com o modo de lançamento ligado? ({@code caminho} já normalizado.) */
+    public static boolean eAberta(String caminho) {
+        return caminho != null && PAGINAS_ABERTAS.matcher(caminho).matches();
     }
 
     /**
